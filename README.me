@@ -1,0 +1,30 @@
+# Time-Series Forecasting & Anomaly Detection Pipeline
+
+An end-to-end time-series ingestion, baseline forecasting, anomaly detection, and interactive exploration pipeline built in Python with SQLite and Streamlit. It ingests hourly weather observations (`open_meteo_morgantown_temp_c`), evaluates baseline forecasts on a chronological split, flags rolling anomalies using z-score and Median Absolute Deviation (MAD), and lets you inspect results interactively.
+
+## Architecture & Modules
+
+The project separates data I/O, pure quantitative functions, CLI runners, and visualization:
+
+- `src/ingest.py` & `run_ingest.py` — Fetches observations, normalizes timestamps to UTC, validates/filters invalid values, and runs idempotent ingestion.
+- `src/db.py` — Manages the SQLite connection, schema/indexes (`data/pipeline.sqlite`), and timestamp-ordered queries.
+- `src/analytics.py` & `run_analytics.py` — Pure forecasting (`rolling_mean_forecast`, `ema_forecast`), anomaly scoring (`rolling_zscore_anomalies`, `rolling_mad_anomalies`), and chronological holdout evaluation (`evaluate_chronological_mae`).
+- `dashboard.py` — Streamlit UI for adjusting `window`, `threshold`, `min_periods`, `EMA alpha`, detector type, and forecast model while viewing metrics, a time-series chart, and flagged anomalies.
+- `tests/` — `pytest` unit tests covering math behavior and edge cases.
+
+## Math, Evaluation & Trade-offs
+
+- **Chronological Train/Test Split (`train_ratio=0.8`):** Forecasts are evaluated on the held-out chronological tail using Mean Absolute Error (MAE) rather than a random split, preventing look-ahead leakage in time-ordered data.
+- **Baseline Forecasts & No Explicit Seasonality:** Trailing rolling mean and Exponential Moving Average (EMA) provide fast, transparent benchmarks without explicitly modeling multi-day or seasonal cycles—so strong diurnal swings or weather fronts can cause shifts or false positives depending on window and threshold choices.
+- **Rolling Z-Score vs. Rolling MAD:** Trailing rolling z-score compares against local mean and spread, while rolling MAD uses the rolling median and scaled median absolute deviation (`1.4826 * MAD`), making it less sensitive to extreme spikes inflating the local scale.
+- **Safe Edge-Case Guards:** Functions handle warm-up periods (`min_periods`), missing/non-finite values, and zero-spread windows (returning `None` score and `is_anomaly=False` instead of dividing by zero).
+- **Scoped MVP Constraints:** Built as a focused local pipeline around a single SQLite database (`data/pipeline.sqlite`), single series (`open_meteo_morgantown_temp_c`), and local development use rather than multi-series orchestration, cloud deployment, or concurrent multi-user traffic.
+
+## Quickstart
+
+Create and activate a virtual environment from the project root, then install dependencies:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt

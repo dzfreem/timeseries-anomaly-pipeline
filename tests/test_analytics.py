@@ -92,3 +92,75 @@ def test_evaluate_chronological_mae_no_valid_pairs_returns_none():
     )
     assert report["evaluated_count"] == 0
     assert report["mae"] is None
+
+def test_rolling_mean_respects_window_warmup_and_nones():
+    series = [10.0, None, 20.0, 30.0, float("nan"), 40.0]
+    preds = rolling_mean_forecast(series, window=2, min_periods=2)
+
+    assert preds[0] is None          # 1 valid point < min_periods=2
+    assert preds[1] is None          # None doesn't advance valid count
+    assert preds[2] == pytest.approx(15.0)  # [10.0, 20.0]
+    assert preds[3] == pytest.approx(25.0)  # [20.0, 30.0]
+    assert preds[4] == pytest.approx(25.0)  # NaN ignored, trailing window still [20.0, 30.0]
+    assert preds[5] == pytest.approx(35.0)  # [30.0, 40.0]
+
+
+def test_ema_seeds_first_valid_and_carries_forward_on_missing():
+    series = [None, 10.0, None, 20.0]
+    preds = ema_forecast(series, alpha=0.5)
+
+    assert preds[0] is None
+    assert preds[1] == pytest.approx(10.0)
+    assert preds[2] == pytest.approx(10.0)  # carried forward on missing value
+    assert preds[3] == pytest.approx(15.0)  # 0.5 * 20.0 + 0.5 * 10.0
+
+
+def test_flat_series_avoids_zero_division_in_zscore_and_mad():
+    flat = [5.0] * 10
+
+    z_out = rolling_zscore_anomalies(flat, window=5, threshold=2.5, min_periods=3)
+    mad_out = rolling_mad_anomalies(flat, window=5, threshold=3.5, min_periods=3)
+
+    for item in z_out[2:]:
+        assert item["score"] is None
+        assert item["is_anomaly"] is False
+        assert item["baseline"] == pytest.approx(5.0)
+
+    for item in mad_out[2:]:
+        assert item["score"] is None
+        assert item["is_anomaly"] is False
+        assert item["baseline"] == pytest.approx(5.0)
+
+
+def test_spike_triggers_anomaly_and_mad_resists_masking():
+    series = [9.0, 10.0, 11.0, 9.5, 10.5, 50.0, 10.0, 100.0]
+
+    z_out = rolling_zscore_anomalies(series, window=6, threshold=2.0, min_periods=3)
+    mad_out = rolling_mad_anomalies(series, window=5, threshold=3.5, min_periods=3)
+
+    assert z_out[5]["is_anomaly"] is True
+    assert mad_out[5]["is_anomaly"] is True
+    assert mad_out[5]["score"] is not None
+
+def test_chronological_mae_handles_short_series_and_valid_split():
+    with pytest.raises(ValueError):
+        evaluate_chronological_mae(
+        [1.0],
+        train_ratio=0.8,
+        forecast_fn=ema_forecast,
+        alpha=0.2,
+    )
+
+    series = [float(i) for i in range(1, 21)]
+    report = evaluate_chronological_mae(
+        series,
+        train_ratio=0.8,
+        forecast_fn=rolling_mean_forecast,
+        window=3,
+        min_periods=1,
+    )
+    assert report["test_count"] == 4
+    assert report["evaluated_count"] == 4
+    assert report["mae"] is not None
+    assert report["mae"] > 0.0
+    assert not math.isnan(report["mae"])
